@@ -16,6 +16,8 @@
  * 18/11/2026: forceMarketingConsentForAds=true di nuovo (con il solo "Accetta" quasi nessuna
  * conversione arrivava a Google Ads, vedi gclid=0 nei ping G100). Ogni link tel: conta come
  * "Click tel" (tile e link nel testo compresi), 1 conversione per sessione.
+ * 26/11/2026: "Click tel" solo dai pulsanti di chiamata (nav, hero, sticky, footer, home);
+ * tile dei problemi, link nel testo e FAQ aprono il dialer ma non contano piu come conversione.
  * Per riattivare DNI: rimetti phoneConversionSendTo sotto + ricrea WEBSITE_CALL.
  */
 (function () {
@@ -350,6 +352,16 @@
     return false;
   }
 
+  /* Pulsanti che contano come conversione "Click tel" (senza FAQ, tile e link nel testo). */
+  function isConversionCallCta(a) {
+    if (!a || !a.classList) return false;
+    return a.classList.contains("idra-dial")
+      || a.classList.contains("sticky-call__tel")
+      || a.classList.contains("nav-tel")
+      || a.classList.contains("footer-tel")
+      || a.classList.contains("home-contact__call");
+  }
+
   function isOurTelLink(a) {
     if (!a || !a.getAttribute) return false;
     if (a.getAttribute("data-sos-phone") === "1") return true;
@@ -401,13 +413,16 @@
 
     var a = ev.target && ev.target.closest ? ev.target.closest('a[href^="tel:"]') : null;
     if (!isOurTelLink(a)) return;
-    /* 18/11/2026: ogni link tel: conta come "Click tel" (CTA, tile dei problemi, link nel testo e
-       nelle FAQ). Solo CTA e tile aprono il dialer con forceNativeDial (WebView di Google App);
-       gli altri link seguono il comportamento normale del browser. */
+    /* CTA e tile dei problemi aprono sempre il dialer con forceNativeDial (WebView di Google App);
+       gli altri link tel: seguono il comportamento normale del browser. */
     if (isExplicitCallCta(a) || (a.classList && a.classList.contains("idra-tile"))) {
       /* Sempre, anche se la sessione è già stata tracciata. */
       forceNativeDial(a, ev, true);
     }
+    /* 26/11/2026: solo i veri pulsanti di chiamata (nav, hero, sticky, footer, contatti home)
+       contano come "Click tel". Tile dei problemi, link nel testo e nelle FAQ aprono il dialer
+       ma NON inviano la conversione (gonfiavano "Click tel" dal 18/11). */
+    if (!isConversionCallCta(a)) return;
 
     if (sessionAlreadyTracked(TEL_TRACK_KEY)) return;
 
