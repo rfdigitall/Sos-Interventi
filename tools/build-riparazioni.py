@@ -6,6 +6,7 @@ Parte da idraulico.html come le pagine citta, con titolo, H1 e testo scritti nel
 Uso: python tools/build-riparazioni.py   (rilanciare se cambia idraulico.html)
 """
 import html
+import json
 import os
 import re
 
@@ -15,16 +16,93 @@ PHONE = "388 809 1482"
 TITLE = "Riparazioni idrauliche urgenti | 388 809 1482"
 DESC = "Riparazioni idrauliche a domicilio: perdite, rubinetti, flessibili, WC e scarichi, scaldabagni. Chiama o scrivi su WhatsApp: 388 809 1482."
 H1 = "Riparazioni idrauliche urgenti"
-LEAD = "Rubinetto rotto, tubo che perde o flessibile scoppiato? Chiamaci: ci servono solo il guasto e il comune."
+LEAD = "Perde un tubo o si è rotto un rubinetto? Chiamaci e dicci dove sei."
 
-ITEMS = [
-    ("Perdite d’acqua", "Tubi, raccordi e sifoni che perdono. Chiudi il rubinetto d’arresto e chiamaci."),
-    ("Rubinetti e miscelatori", "Non chiudono, gocciolano o hanno la maniglia spezzata."),
-    ("Flessibili", "Flessibile scoppiato di lavatrice, lavastoviglie o scaldabagno."),
-    ("WC e scarichi", "WC che non scarica, lavandino, doccia o piletta ostruiti."),
-    ("Scaldabagni", "Perdite o mancanza di acqua calda: dicci che modello hai."),
-    ("Allagamenti", "Acqua sul pavimento da fermare subito."),
+# Stesso design di idraulico.html, meno testo: via le due sezioni che ripetono le altre e metà delle domande.
+DROP = ["sos-serr", "sos-proof", "idra-tips"]
+FAQ = ["Che numero chiamo", "domenica", "Quanto costa", "perdita: cosa faccio"]
+
+
+def lighten(h):
+    def keep(m):
+        cls = (re.search(r'class="([^"]*)"', m.group(1)) or [0, ""])[1].split()
+        return "" if any(d in cls for d in DROP) else m.group(0)
+
+    h = re.sub(r"<section([^>]*)>[\s\S]*?</section>", keep, h)
+    for card in re.findall(r'<details class="idra-faq__card"[\s\S]*?</details>', h):
+        if not any(w in card.split("</summary>")[0] for w in FAQ):
+            h = h.replace(card, "")
+
+    def faq_ld(m):
+        data = json.loads(m.group(2))
+        for node in data.get("@graph", [data]):
+            if node.get("@type") == "FAQPage":
+                node["mainEntity"] = [q for q in node["mainEntity"] if any(w in q["name"] for w in FAQ)]
+        return m.group(1) + json.dumps(data, ensure_ascii=False) + m.group(3)
+
+    h = re.sub(r'(<script type="application/ld\+json">)([\s\S]*?)(</script>)', faq_ld, h)
+    return humanize(h)
+
+
+# Meno "da manifesto": niente etichette sopra i titoli, niente numeri, niente "Chiama" ripetuto.
+STRIP = [
+    r'<p class="section__eyebrow"[^>]*>[\s\S]*?</p>',
+    r'<p class="idra-midcta__label">[\s\S]*?</p>',
+    r'<span class="idra-tile__k">[\s\S]*?</span>',
+    r'<em>Chiama →</em>',
+    r'<span class="idra-how__num">[\s\S]*?</span>',
+    r'<p class="idra-how__lead">[\s\S]*?</p>',
+    r'<p class="idra-faq__cta">[\s\S]*?</p>',
+    r'<p>Le domande che ci fanno più spesso, con risposte brevi\.</p>',
 ]
+TILES_DROP = ["Sifone e cattivo odore", "Altro o invia foto", "Scarico ostruito"]
+TEXT = [
+    ("Acqua che esce? Non aspettare.", "Perde acqua? Chiudi il rubinetto e chiamaci."),
+    ('id="how-title">Come lavoriamo<', 'id="how-title">Come funziona<'),
+    ("<h3>Ci contatti</h3>", "<h3>Ci chiami</h3>"),
+    ("Ti chiediamo che cosa è successo e dove sei.", "Ci dici cosa è successo e dove sei."),
+    ("<h3>Capiamo e partiamo</h3>", "<h3>Partiamo</h3>"),
+    ("Se serve un pezzo o un attrezzo particolare lo capiamo subito, poi ci organizziamo per raggiungerti.", "Se serve un pezzo particolare te lo diciamo al telefono."),
+    ("<h3>Interveniamo</h3>", "<h3>Ripariamo</h3>"),
+    ("Fermiamo l’acqua, mettiamo in sicurezza e ripariamo. I lavori non urgenti li spieghiamo prima di farli.", "Prima fermiamo l’acqua. I lavori non urgenti te li spieghiamo prima."),
+    ('id="faq-title">Prima di chiamare<', 'id="faq-title">Domande<'),
+    ('id="prob-title">Riparazioni idrauliche urgenti<', 'id="prob-title">Riparazioni idrauliche: cosa si è rotto?<'),
+]
+STYLE = (
+    "<style>.idra-problems .idra-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:.65rem!important}"
+    ".idra-problems .idra-tile{grid-column:auto!important;min-height:0!important;padding:1rem .9rem!important;display:flex!important;flex-direction:column;gap:.3rem}"
+    ".idra-problems .idra-tile strong{font-size:1.05rem!important;line-height:1.2}.idra-problems .idra-tile span{font-size:.86rem!important;line-height:1.35}"
+    ".sos-zone{margin-top:1.4rem;line-height:2;color:#3d4a42}.sos-zone a{text-decoration:underline;text-underline-offset:3px;font-weight:600;color:#1b3a2e}"
+    "@media(min-width:800px){.idra-problems .idra-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}}</style>"
+)
+
+
+# Zone con collegamenti alle pagine di città: percorsi risaliti dopo, come il resto.
+CITIES = ["venezia", "mestre", "padova", "treviso", "vicenza", "verona", "rovigo", "belluno", "udine", "pordenone", "trieste"]
+ZONES = (
+    '\n        <p class="sos-zone">Riparazioni idrauliche a domicilio in Veneto e Friuli: '
+    + ", ".join(f'<a href="idraulico/{c}/">{c.capitalize()}</a>' for c in CITIES)
+    + ".</p>"
+)
+
+
+def humanize(h):
+    for tile in re.findall(r'<a class="idra-tile[^"]*"[\s\S]*?</a>', h):
+        if any(t in tile for t in TILES_DROP):
+            h = h.replace(tile, "")
+    for pattern in STRIP:
+        h = re.sub(pattern, "", h)
+    for old, new in TEXT:
+        if old not in h:
+            raise SystemExit("testo non trovato: " + old)
+        h = h.replace(old, new)
+    h = sub(r'(<section id="urgenza"[\s\S]*?)(\s*</div>\s*</section>)', r"\g<1>" + ZONES.replace("\\", "\\\\") + r"\g<2>", h)
+    crumbs = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate([
+            ("Home", "https://sos-interventi.it/"), ("Idraulico", "https://sos-interventi.it/idraulico.html"), ("Riparazioni idrauliche", URL)])]}
+    ld = '<script type="application/ld+json">' + json.dumps(crumbs, ensure_ascii=False) + "</script>"
+    return h.replace("</head>", STYLE + "\n" + ld + "\n</head>", 1)
+
 
 
 def sub(pattern, repl, text, flags=0):
@@ -50,20 +128,7 @@ def main():
     h = sub(r'(<p class="idra-hero__lead" id="gf-hero-sub">)[^<]*(</p>)', r"\g<1>" + e(LEAD) + r"\g<2>", h)
     h = sub(r'(id="gf-hero-eyebrow">)[^<]*(</span>)', r"\g<1>Riparazioni idrauliche\g<2>", h)
 
-    items = "".join(f"<li><h3>{e(a)}</h3><p>{e(b)}</p></li>" for a, b in ITEMS)
-    section = f"""
-    <section class="sos-rip" id="riparazioni" aria-labelledby="rip-title">
-      <style>.sos-rip{{background:#fffcf7;padding:3rem 0;border-top:1px solid #d9d0c3}}.sos-rip ul{{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.8rem;list-style:none;padding:0;margin:1.2rem 0 1.6rem}}.sos-rip li{{border:1px solid #d9d0c3;border-radius:14px;padding:1rem 1.1rem;background:#f3ede4}}.sos-rip h3{{margin:0 0 .35rem;font-size:1.1rem}}.sos-rip li p{{margin:0;font-size:.96rem;line-height:1.5}}.sos-rip>div>p{{max-width:44rem;line-height:1.6}}</style>
-      <div class="wrap idra-wrap">
-        <p class="section__eyebrow">Riparazioni idrauliche</p>
-        <h2 id="rip-title">Cosa ripariamo</h2>
-        <p>Al telefono ci dici cosa si è rotto e dove sei. Ti spieghiamo cosa serve e il costo prima di iniziare; per una foto del guasto va bene WhatsApp, sullo stesso numero.</p>
-        <ul>{items}</ul>
-        <p class="idra-faq__cta"><a href="tel:+393888091482">Chiama {PHONE} →</a></p>
-      </div>
-    </section>
-"""
-    h = sub(r'(<section id="urgenza")', section.replace("\\", "\\\\") + r"    \g<1>", h)
+    h = lighten(h)
     # la pagina e due cartelle sotto: i percorsi relativi vanno risaliti
     h = re.sub(r'((?:href|src)=")(?!https?:|tel:|mailto:|#|/|\.\./|data:|wa\.me)([^"]+")', lambda m: m.group(1) + "../../" + m.group(2), h)
     out = os.path.join(ROOT, "idraulico", "riparazioni-idrauliche")
